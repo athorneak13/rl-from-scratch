@@ -1,0 +1,4 @@
+gymnasium==0.29.1
+numpy==2.5.3
+pytest==9.1.1
+torch==2.14.0
