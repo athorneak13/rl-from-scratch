@@ -16,5 +16,10 @@ CleanRL's on fixtures/traj.npz to atol=1e-5.
 - returns = advantages + values
 
 ## Environment
-- gymnasium ==X.Y (pin it; vector autoreset semantics changed
-  across versions — verify what dones mean in mine before trusting GAE)
+- gymnasium ==1.3.0. Autoreset semantics changed across versions, so
+  make_envs passes AutoresetMode.SAME_STEP explicitly — that is
+  load-bearing for what dones means. Verified on 1.3.0: done arrives on
+  the same step as the new episode's first obs, and episode returns come
+  from info["episode"]["r"] masked by info["_episode"].
+- fixtures/traj.npz is static numpy, so the GAE tests are independent of
+  the gymnasium version.
