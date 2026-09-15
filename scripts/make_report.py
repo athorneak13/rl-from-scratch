@@ -84,11 +84,18 @@ max grad norm 0.5. Adam eps 1e-5.
 """
 
 
-def line(title, y, groupby="exp_name"):
-    """Mean line with a min-max band, grouped so each config is its own series.
+def line(title, y, groupby="exp_name", range_y=None):
+    """Mean line with a variance band, grouped so each config is its own series.
 
     groupby must be exp_name, not env_id: within one env the default and tuned
     configs would otherwise collapse into a single line.
+
+    Band is stddev, not minmax. W&B aggregates across seeds on the RAW series,
+    and raw per-episode return swings the full range of the task at every point
+    (10-500 on CartPole), so a minmax band measures episode noise rather than
+    seed disagreement and swamps the plot. stddev across seeds is the quantity
+    actually of interest. smoothing_show_original=False drops the raw traces
+    drawn behind the mean line, which are the other half of the mess.
     """
     return wr.LinePlot(
         x="global_step",
@@ -96,22 +103,31 @@ def line(title, y, groupby="exp_name"):
         title=title,
         groupby=groupby,
         groupby_aggfunc="mean",
-        groupby_rangefunc="minmax",
-        smoothing_factor=0.85,
-        layout=wr.Layout(w=16, h=9),
+        groupby_rangefunc="stddev",
+        smoothing_factor=0.95,
+        smoothing_type="exponential",
+        smoothing_show_original=False,
+        range_y=range_y,
+        layout=wr.Layout(w=24, h=12),
     )
 
 
-def diagnostics(title):
+def diagnostics(title, y):
+    """One metric per panel. Two on shared axes is unreadable: approx_kl and
+    clipfrac differ by an order of magnitude, so the smaller flattens to zero.
+    Reference runs don't log these at all and simply drop out.
+    """
     return wr.LinePlot(
         x="global_step",
-        y=["losses/approx_kl", "losses/clipfrac"],
+        y=[y],
         title=title,
         groupby="exp_name",
         groupby_aggfunc="mean",
-        groupby_rangefunc="minmax",
-        smoothing_factor=0.8,
-        layout=wr.Layout(w=8, h=9),
+        groupby_rangefunc="stddev",
+        smoothing_factor=0.9,
+        smoothing_type="exponential",
+        smoothing_show_original=False,
+        layout=wr.Layout(w=12, h=8),
     )
 
 
@@ -126,15 +142,32 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--entity", required=True)
     p.add_argument("--project", default="ppo-from-scratch")
+    p.add_argument(
+        "--url",
+        default=None,
+        help="existing report URL to update in place; omit to create a new one. "
+             "Updating keeps the URL the README links to.",
+    )
     args = p.parse_args()
 
-    report = wr.Report(
-        entity=args.entity,
-        project=args.project,
-        title="PPO from scratch: 3 seeds vs CleanRL and SB3",
-        description="From-scratch PPO on CartPole-v1 and LunarLander-v3, 3 seeds each with variance bands, against published CleanRL and SB3 baselines.",
-        width="fluid",
-    )
+    TITLE = "PPO from scratch: 3 seeds vs CleanRL and SB3"
+    DESC = ("From-scratch PPO on CartPole-v1 and LunarLander-v3, 3 seeds each with "
+            "variance bands, against published CleanRL and SB3 baselines.")
+
+    if args.url:
+        # Rebuilding in place avoids leaving a trail of stale public reports,
+        # each with a different URL, every time the panels are tweaked.
+        report = wr.Report.from_url(args.url)
+        report.title = TITLE
+        report.description = DESC
+    else:
+        report = wr.Report(
+            entity=args.entity,
+            project=args.project,
+            title=TITLE,
+            description=DESC,
+            width="fluid",
+        )
 
     cartpole = ours(args.entity, args.project, "CartPole-v1", "CartPole-v1 (ours)")
     lunar = ours(args.entity, args.project, "LunarLander-v3", "LunarLander-v3 (ours, both configs)")
@@ -146,8 +179,9 @@ def main():
         wr.PanelGrid(
             runsets=[cartpole],
             panels=[
-                line("Episodic return — ours vs CleanRL", [OUR_METRIC]),
-                diagnostics("Trust region: approx_kl and clipfrac"),
+                line("Episodic return — ours vs CleanRL", [OUR_METRIC], range_y=(0, 520)),
+                diagnostics("approx_kl", "losses/approx_kl"),
+                diagnostics("clipfrac — the clip never engages here", "losses/clipfrac"),
             ],
         ),
         wr.H1(text="LunarLander-v3 — hyperparameter sensitivity"),
@@ -155,8 +189,9 @@ def main():
         wr.PanelGrid(
             runsets=[lunar],
             panels=[
-                line("Episodic return by config — ours vs SB3", [OUR_METRIC]),
-                diagnostics("Trust region: approx_kl and clipfrac"),
+                line("Episodic return by config — ours vs SB3", [OUR_METRIC], range_y=(-300, 300)),
+                diagnostics("approx_kl", "losses/approx_kl"),
+                diagnostics("clipfrac — binds only in the tuned config", "losses/clipfrac"),
             ],
         ),
     ]
