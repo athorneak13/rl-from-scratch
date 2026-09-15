@@ -9,6 +9,13 @@ Usage:
 import argparse
 
 import wandb_workspaces.reports.v2 as wr
+from wandb_workspaces.expr import Config
+
+# A report can only chart runsets the viewer's key can read, and an org-managed
+# key is blocked from other entities' projects — so reference curves are imported
+# into this project by scripts/import_reference_runs.py rather than charted from
+# openrlbenchmark directly. They carry exp_name=*_reference and a `source` config.
+OUR_METRIC = "charts/episodic_return"
 
 CARTPOLE_BODY = """\
 Three seeds of my from-scratch PPO on CartPole-v1, against CleanRL's published
@@ -77,20 +84,21 @@ max grad norm 0.5. Adam eps 1e-5.
 """
 
 
-def line(title, groupby="env_id"):
-    """Mean line with a min-max band across whatever `groupby` separates.
+def line(title, y, groupby="exp_name"):
+    """Mean line with a min-max band, grouped so each config is its own series.
 
-    On LunarLander this must be exp_name, not env_id — otherwise the default and
-    tuned configs collapse into a single line and the comparison disappears.
+    groupby must be exp_name, not env_id: within one env the default and tuned
+    configs would otherwise collapse into a single line.
     """
     return wr.LinePlot(
         x="global_step",
-        y=["charts/episodic_return"],
+        y=y,
         title=title,
         groupby=groupby,
         groupby_aggfunc="mean",
         groupby_rangefunc="minmax",
         smoothing_factor=0.85,
+        layout=wr.Layout(w=16, h=9),
     )
 
 
@@ -99,7 +107,18 @@ def diagnostics(title):
         x="global_step",
         y=["losses/approx_kl", "losses/clipfrac"],
         title=title,
+        groupby="exp_name",
+        groupby_aggfunc="mean",
+        groupby_rangefunc="minmax",
         smoothing_factor=0.8,
+        layout=wr.Layout(w=8, h=9),
+    )
+
+
+def ours(entity, project, env_id, name):
+    return wr.Runset(
+        entity=entity, project=project, name=name,
+        filters=[Config("env_id") == env_id],
     )
 
 
@@ -117,20 +136,8 @@ def main():
         width="fluid",
     )
 
-    cartpole = wr.Runset(
-        entity=args.entity,
-        project=args.project,
-        name="CartPole-v1 (ours)",
-        filters='env_id == "CartPole-v1"',
-        groupby=["env_id"],
-    )
-    lunar = wr.Runset(
-        entity=args.entity,
-        project=args.project,
-        name="LunarLander-v3 (both configs)",
-        filters='env_id == "LunarLander-v3"',
-        groupby=["exp_name"],
-    )
+    cartpole = ours(args.entity, args.project, "CartPole-v1", "CartPole-v1 (ours)")
+    lunar = ours(args.entity, args.project, "LunarLander-v3", "LunarLander-v3 (ours, both configs)")
 
     report.blocks = [
         wr.MarkdownBlock(text=METHOD_BODY),
@@ -138,15 +145,19 @@ def main():
         wr.MarkdownBlock(text=CARTPOLE_BODY),
         wr.PanelGrid(
             runsets=[cartpole],
-            panels=[line("Episodic return (mean, min-max band)", groupby="env_id"),
-                    diagnostics("Trust region: approx_kl and clipfrac")],
+            panels=[
+                line("Episodic return — ours vs CleanRL", [OUR_METRIC]),
+                diagnostics("Trust region: approx_kl and clipfrac"),
+            ],
         ),
         wr.H1(text="LunarLander-v3 — hyperparameter sensitivity"),
         wr.MarkdownBlock(text=LUNAR_BODY),
         wr.PanelGrid(
             runsets=[lunar],
-            panels=[line("Episodic return by config (mean, min-max band)", groupby="exp_name"),
-                    diagnostics("Trust region: approx_kl and clipfrac")],
+            panels=[
+                line("Episodic return by config — ours vs SB3", [OUR_METRIC]),
+                diagnostics("Trust region: approx_kl and clipfrac"),
+            ],
         ),
     ]
 

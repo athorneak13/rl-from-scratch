@@ -6,7 +6,7 @@ published benchmark runs from
 [CleanRL](https://github.com/vwxyzjn/cleanrl) and
 [Stable-Baselines3](https://github.com/DLR-RM/stable-baselines3).
 
-**📊 [Public W&B report: 3 seeds vs CleanRL and SB3](https://wandb.ai/adamthorne91-personal/ppo-from-scratch/reports/PPO-from-scratch:-3-seeds-vs-CleanRL-and-SB3--VmlldzoxNzkzNDg5Ng==)**
+**📊 [Public W&B report: 3 seeds vs CleanRL and SB3](https://wandb.ai/adamthorne91-personal/ppo-from-scratch/reports/PPO-from-scratch:-3-seeds-vs-CleanRL-and-SB3--VmlldzoxNzkzNTIyNw==)**
 
 ## Results
 
