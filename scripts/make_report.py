@@ -1,0 +1,158 @@
+"""Create the public W&B report for the 3-seed sweep.
+
+Run after scripts/sweep.py. Prints the report URL to paste into the README.
+
+Usage:
+    python scripts/make_report.py --entity adamthorne91-personal
+"""
+
+import argparse
+
+import wandb_workspaces.reports.v2 as wr
+
+CARTPOLE_BODY = """\
+Three seeds of my from-scratch PPO on CartPole-v1, against CleanRL's published
+benchmark runs pulled from the public `openrlbenchmark/cleanrl` project.
+
+**Ours: 493.21 ± 2.61.  CleanRL: 490.04 ± 6.12** (mean of the last 100 episodes
+per seed, ± std across seeds). The curves overlap for the whole run, not just at
+the endpoint.
+"""
+
+LUNAR_BODY = """\
+Two configurations, three seeds each, 1M steps. The reference is
+**Stable-Baselines3**, not CleanRL — CleanRL's classic-control benchmark covers
+CartPole-v1, Acrobot-v1 and MountainCar-v0 only, and never included LunarLander.
+SB3's runs are on v2; ours are on v3, since v2 is deregistered in gymnasium 1.3.
+
+| config | result |
+|---|---|
+| CleanRL defaults (4x128, gamma 0.99, lambda 0.95) | **-45.04 ± 24.28** |
+| SB3-tuned (16x1024, mb 64, gamma 0.999, lambda 0.98) | **118.44 ± 9.23** |
+| SB3 reference (v2) | 153.18 ± 28.35 |
+
+**The same implementation, unchanged, spans -45 to +118 on hyperparameters
+alone.** Seed variance also tightens by more than half.
+
+The dominant term is almost certainly `gamma`. At 0.99 the effective horizon is
+~100 steps; LunarLander episodes run to 1000 and the landing bonus arrives at the
+very end, so the reward that actually defines the task gets discounted into
+irrelevance. At 0.999 the horizon matches the episode length. The 32x larger
+rollout contributes by reducing gradient variance.
+
+Two honest observations:
+
+- With defaults, return peaks near +40 around 450k and then **degrades** to -45.
+  All three seeds decline, so it is the configuration, not seed noise.
+- The tuned run tracks SB3 closely to ~650k, then plateaus near 115 while SB3
+  continues to ~185. So the gap is not fully closed, and something beyond these
+  five hyperparameters still separates the two.
+"""
+
+METHOD_BODY = """\
+## What this is
+
+PPO written from scratch — GAE, rollout storage, clipped surrogate, value loss,
+entropy bonus, grad clipping — with no reference implementation consulted while
+writing it. The GAE was validated first against a fixed trajectory to 1e-5.
+
+## Configuration
+
+Matches CleanRL's `ppo.py` defaults: 4 envs x 128 steps, lr 2.5e-4 annealed
+linearly to 0, gamma 0.99, GAE lambda 0.95, 4 epochs x 4 minibatches,
+clip 0.2, value-loss clipping on, entropy coef 0.01, value coef 0.5,
+max grad norm 0.5. Adam eps 1e-5.
+
+## Honest caveats
+
+- `losses/clipfrac` sits near 0 on CartPole and on the default-config
+  LunarLander runs: the policy clip — PPO's defining mechanism — essentially
+  never engages, because updates stay well inside the trust region. Agreement
+  with a reference under those conditions is weaker evidence of a correct
+  *clipped* objective than it looks.
+- The SB3-tuned config is the first setting where the clip actually binds
+  (clipfrac ~0.08), because 256 minibatches x 4 epochs moves the policy far
+  enough from the behaviour policy to matter.
+- The tuned run still ends ~35 points below the SB3 reference. Unexplained.
+"""
+
+
+def line(title, groupby="env_id"):
+    """Mean line with a min-max band across whatever `groupby` separates.
+
+    On LunarLander this must be exp_name, not env_id — otherwise the default and
+    tuned configs collapse into a single line and the comparison disappears.
+    """
+    return wr.LinePlot(
+        x="global_step",
+        y=["charts/episodic_return"],
+        title=title,
+        groupby=groupby,
+        groupby_aggfunc="mean",
+        groupby_rangefunc="minmax",
+        smoothing_factor=0.85,
+    )
+
+
+def diagnostics(title):
+    return wr.LinePlot(
+        x="global_step",
+        y=["losses/approx_kl", "losses/clipfrac"],
+        title=title,
+        smoothing_factor=0.8,
+    )
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--entity", required=True)
+    p.add_argument("--project", default="ppo-from-scratch")
+    args = p.parse_args()
+
+    report = wr.Report(
+        entity=args.entity,
+        project=args.project,
+        title="PPO from scratch: 3 seeds vs CleanRL and SB3",
+        description="From-scratch PPO on CartPole-v1 and LunarLander-v3, 3 seeds each with variance bands, against published CleanRL and SB3 baselines.",
+        width="fluid",
+    )
+
+    cartpole = wr.Runset(
+        entity=args.entity,
+        project=args.project,
+        name="CartPole-v1 (ours)",
+        filters='env_id == "CartPole-v1"',
+        groupby=["env_id"],
+    )
+    lunar = wr.Runset(
+        entity=args.entity,
+        project=args.project,
+        name="LunarLander-v3 (both configs)",
+        filters='env_id == "LunarLander-v3"',
+        groupby=["exp_name"],
+    )
+
+    report.blocks = [
+        wr.MarkdownBlock(text=METHOD_BODY),
+        wr.H1(text="CartPole-v1 — matches the CleanRL reference"),
+        wr.MarkdownBlock(text=CARTPOLE_BODY),
+        wr.PanelGrid(
+            runsets=[cartpole],
+            panels=[line("Episodic return (mean, min-max band)", groupby="env_id"),
+                    diagnostics("Trust region: approx_kl and clipfrac")],
+        ),
+        wr.H1(text="LunarLander-v3 — hyperparameter sensitivity"),
+        wr.MarkdownBlock(text=LUNAR_BODY),
+        wr.PanelGrid(
+            runsets=[lunar],
+            panels=[line("Episodic return by config (mean, min-max band)", groupby="exp_name"),
+                    diagnostics("Trust region: approx_kl and clipfrac")],
+        ),
+    ]
+
+    report.save()
+    print("REPORT URL:", report.url)
+
+
+if __name__ == "__main__":
+    main()

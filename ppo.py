@@ -7,6 +7,7 @@ import torch
 from torch import nn
 from torch.distributions.categorical import Categorical
 import random
+import time
 
 
 def compute_gae(rewards, values, dones, next_value, next_done, gamma, gae_lambda):
@@ -221,6 +222,7 @@ def ppo_update(
     max_grad_norm=0.5,
     update_epochs=4,
     num_minibatches=4,
+    clip_vloss=False
 ):
     """Run the PPO update on one rollout.
 
@@ -238,6 +240,7 @@ def ppo_update(
     b_actions = batch["actions"].reshape(-1)
     b_advantages = advantages.reshape(-1)
     b_returns = returns.reshape(-1)
+    b_values = batch["values"].reshape(-1)
     
 
     batch_size = b_obs.shape[0]
@@ -250,7 +253,46 @@ def ppo_update(
         for start in range(0, batch_size, minibatch_size):
             mb_inds = inds[start:start + minibatch_size]
             _, new_logprobs, new_entropy, new_value = agent.get_action_and_value(b_obs[mb_inds], b_actions[mb_inds])
-            v_loss = 0.5 * ((new_value.flatten() - b_returns[mb_inds])**2).mean()
+
+            # Value clipping (clip_vloss=True). v_clipped is a third quantity, not a
+            # write-back: the old prediction plus a capped step toward the new one.
+            #
+            #   v_clipped = b_values + clamp(new_value - b_values, -clip_coef, +clip_coef)
+            #
+            # max() of the two squared errors picks whichever candidate is FURTHER
+            # from the target, so a large move in the right direction gets shut off
+            # while a wrong-direction move keeps its corrective gradient.
+            #
+            # returns = 10, b_values = 2, clip_coef = 0.2
+            #
+            #   moving toward the target:  new_value = 8
+            #     unclipped  (8 - 10)^2                  =  4.0
+            #     v_clipped  = 2 + clamp(+6, ±0.2) = 2.2
+            #     clipped    (2.2 - 10)^2               = 60.8   <- max
+            #     selected branch is saturated inside the clamp, so d/dw = 0.
+            #     Critic is frozen for this sample.
+            #
+            #   moving away from the target:  new_value = 1
+            #     unclipped  (1 - 10)^2                  = 81.0  <- max
+            #     v_clipped  = 2 + clamp(-1, ±0.2) = 1.8
+            #     clipped    (1.8 - 10)^2               = 67.2
+            #     unclipped branch has a live gradient. Correction survives.
+            #
+            # The mechanism mirrors the policy clip; the threshold does not. clip_coef
+            # bounds a unitless probability RATIO in the policy loss and a DIFFERENCE
+            # IN RETURNS here. CartPole returns span ~10-100, LunarLander ~-200-300,
+            # so ±0.2 shuts the critic off for nearly every useful update. Kept only
+            # to match the CleanRL reference config.
+
+            
+            vloss_unclipped = (new_value.flatten() - b_returns[mb_inds])**2
+            if clip_vloss:
+                v_clipped = b_values[mb_inds] + torch.clamp(new_value.flatten() - b_values[mb_inds], -clip_coef, clip_coef)
+                vloss_clipped = (v_clipped - b_returns[mb_inds])**2
+                v_loss = 0.5 * torch.max(vloss_clipped, vloss_unclipped).mean()
+            else:
+                v_loss = 0.5 * vloss_unclipped.mean()
+
             logratio = new_logprobs - b_logprobs[mb_inds]
             ratio = logratio.exp()
 
@@ -277,53 +319,98 @@ def ppo_update(
             
     return {k: float(np.mean(v)) for k, v in metrics.items()}
 
+"""
+train needs all of these parameters
+train(env_id="CartPole-v1", seed=1, total_timesteps=500_000, logger=logger,
+      num_envs=4, num_steps=128, lr=2.5e-4, anneal_lr=True,
+      gamma=0.99, gae_lambda=0.95, update_epochs=4, num_minibatches=4,
+      clip_coef=0.2, clip_vloss=True, ent_coef=0.01, vf_coef=0.5,
+      max_grad_norm=0.5)
+"""
 
+def train(
+        env_id="CartPole-v1", 
+        seed=1, 
+        total_timesteps=500_000, 
+        logger=None, 
+        num_envs=4, 
+        num_steps=128, 
+        lr=2.5e-4, 
+        anneal_lr=True,
+        gamma=0.99, 
+        gae_lambda=0.95, 
+        update_epochs=4, 
+        num_minibatches=4,
+        clip_coef=0.2, 
+        clip_vloss=True, 
+        ent_coef=0.01, 
+        vf_coef=0.5,
+        max_grad_norm=0.5,
+        device="cpu"
 
-def train(seed=1, total_timesteps=500_000, target_return=475.0):
-    """Train until the mean return over the last 100 episodes hits target_return.
+    ):
+    """Train for total_timesteps // (num_steps * num_envs)
 
     Returns:
         (agent, rolling_mean_at_stop)
     """
 
-    from collections import deque
+    if logger is None:
+        logger = lambda _: None
+    global_step = 0
+    start_time = time.time()
+
+    from collections import deque      # or at module top with the other imports
     recent_returns = deque(maxlen=100)
 
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
 
-    num_envs, num_steps = 4, 128
-    device = "cpu"
-    envs = make_envs(num_envs=num_envs, seed=seed)
+    
+    
+    envs = make_envs(env_id=env_id, num_envs=num_envs, seed=seed)
     agent = Agent(envs).to(device)
-    optimizer = torch.optim.Adam(agent.parameters(), lr=2.5e-4, eps=1e-5)
+
+    # eps=1e-5, not torch's 1e-8 default. Deliberate — CleanRL does the same.
+    optimizer = torch.optim.Adam(agent.parameters(), lr=lr, eps=1e-5)
     num_iterations = total_timesteps // (num_steps * num_envs)
 
-    gamma, gae_lambda = 0.99, 0.95
+    
 
     next_obs, next_done = None, None
 
-    for _ in range(num_iterations):
-        rollout_dict = collect_rollout(envs, num_steps, agent=agent, device="cpu", next_obs=next_obs, next_done=next_done)
+    for iteration in range(num_iterations):
+        if anneal_lr:
+            frac = 1.0 - iteration/num_iterations
+            optimizer.param_groups[0]["lr"] = frac * lr
+        
+        rollout_dict = collect_rollout(envs, num_steps, agent=agent, device=device, next_obs=next_obs, next_done=next_done)
+        recent_returns.extend(rollout_dict["episode_returns"])
 
-        # { rollout_dict
-                # "obs": obs,
-                # "actions": actions,
-                # "logprobs": logprobs,
-                # "rewards": rewards,
-                # "dones": dones,
-                # "values": values,
-                # "next_value": next_value,
-                # "next_done": next_done,
-                # }
+        # rollout dict {
+        #         "obs": obs,
+        #         "actions": actions,
+        #         "logprobs": logprobs,
+        #         "rewards": rewards,
+        #         "dones": dones,
+        #         "values": values,
+        #         "next_value": next_value,
+        #         "next_done": next_done,
+        #         "episode_returns": episode_returns,
+        #         "next_obs": next_obs
+        #     }
 
+        global_step += num_envs * num_steps 
+
+        for r in rollout_dict["episode_returns"]:
+            logger({"charts/episodic_return": r, "global_step": global_step})
+
+
+        
+        
         next_obs = rollout_dict["next_obs"]
         next_done = rollout_dict["next_done"]
-
-        recent_returns.extend(rollout_dict["episode_returns"])
-        if len(recent_returns) == 100 and np.mean(recent_returns) >= target_return:
-            return agent, float(np.mean(recent_returns))
         
 
         advantages, returns = compute_gae(rollout_dict["rewards"], rollout_dict["values"], rollout_dict["dones"], rollout_dict["next_value"], rollout_dict["next_done"], gamma, gae_lambda)
@@ -334,15 +421,28 @@ def train(seed=1, total_timesteps=500_000, target_return=475.0):
                 rollout_dict,
                 advantages,
                 returns,
-                clip_coef=0.2,
-                ent_coef=0.01,
-                vf_coef=0.5,
-                max_grad_norm=0.5,
-                update_epochs=4,
-                num_minibatches=4,
+                clip_coef=clip_coef,
+                ent_coef=ent_coef,
+                vf_coef=vf_coef,
+                max_grad_norm=max_grad_norm,
+                update_epochs=update_epochs,
+                num_minibatches=num_minibatches,
+                clip_vloss=clip_vloss
         )
 
-        print({k: round(v, 4) for k, v in metrics_dict.items()})
+        logger({
+            "losses/policy_loss":   metrics_dict["pg_loss"],
+            "losses/value_loss":    metrics_dict["v_loss"],
+            "losses/entropy":       metrics_dict["entropy"],
+            "losses/approx_kl":     metrics_dict["approx_kl"],
+            "losses/clipfrac":      metrics_dict["clipfrac"],
+            "charts/learning_rate": optimizer.param_groups[0]["lr"],
+            "charts/SPS":           global_step / (time.time() - start_time),
+            "global_step":          global_step,
+        })
+
+        if iteration % 50 == 0:
+            print({k: round(v, 4) for k, v in metrics_dict.items()})
 
     final = float(np.mean(recent_returns)) if recent_returns else 0.0
     return agent, final
