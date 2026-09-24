@@ -37,6 +37,16 @@ IMPORTS = {
         "LunarLander-v3",  # filed under v3 so it shares a panel with our runs
         "openrlbenchmark/sb3 ppo LunarLander-v2",
     ),
+    "sb3_sac_Pendulum-v1.npz": (
+        "sb3_sac_reference",
+        "Pendulum-v1",
+        "openrlbenchmark/sb3 sac Pendulum-v1",
+    ),
+    "sb3_sac_LunarLanderContinuous-v2.npz": (
+        "sb3_sac_reference",
+        "LunarLanderContinuous-v3",
+        "openrlbenchmark/sb3 sac LunarLanderContinuous-v2",
+    ),
 }
 
 

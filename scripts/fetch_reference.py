@@ -56,6 +56,16 @@ SOURCES = {
         metric="rollout/ep_rew_mean",
         label="SB3",
     ),
+    # CleanRL's SAC runs are MuJoCo-only (Hopper/HalfCheetah/Walker2d), so SB3
+    # is the only published reference for the continuous classic-control envs.
+    "sb3_sac": dict(
+        project="sb3",
+        env_key="env",
+        algo_key="algo",
+        algo="sac",
+        metric="rollout/ep_rew_mean",
+        label="SB3 SAC",
+    ),
 }
 
 
@@ -254,7 +264,7 @@ def fetch_source(source, env_id, max_seeds=3):
     if not curves:
         return None
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    out = OUT_DIR / f"{source}_ppo_{env_id}.npz"
+    out = OUT_DIR / f"{src['project']}_{src['algo']}_{env_id}.npz"
     np.savez_compressed(out, **curves)
     print(f"   -> {out}")
     return out

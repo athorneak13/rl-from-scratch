@@ -29,12 +29,18 @@ GRID_POINTS = 400
 REFERENCES = {
     "CartPole-v1": ("cleanrl_ppo_CartPole-v1.npz", "CleanRL reference"),
     "LunarLander-v3": ("sb3_ppo_LunarLander-v2.npz", "SB3 reference (v2)"),
+    "Pendulum-v1": ("sb3_sac_Pendulum-v1.npz", "SB3 SAC reference"),
+    "LunarLanderContinuous-v3": (
+        "sb3_sac_LunarLanderContinuous-v2.npz",
+        "SB3 SAC reference (v2)",
+    ),
 }
 
 # Our experiment variants: exp_name -> (legend label, colour)
 VARIANTS = {
     "ppo": ("ours (CleanRL defaults)", "tab:blue"),
     "ppo_tuned": ("ours (SB3-tuned config)", "tab:green"),
+    "sac": ("ours (SAC)", "tab:orange"),
 }
 
 
@@ -148,7 +154,10 @@ def main():
 
     ax.set_xlabel("global_step")
     ax.set_ylabel("episodic return")
-    title = f"PPO on {args.env}"
+    # Title follows what was actually plotted; hardcoding "PPO" mislabels the
+    # SAC figures.
+    algos = sorted({e.split("_")[0].upper() for e in ours} or {""})
+    title = f"{'/'.join(a for a in algos if a)} on {args.env}".strip()
     if not ref:
         title += "  (no published reference)"
     ax.set_title(title)

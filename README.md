@@ -1,12 +1,24 @@
-# PPO from scratch
+# RL from scratch
 
-PPO implemented from memory in PyTorch — GAE, rollout storage, clipped surrogate,
-value-loss clipping, entropy bonus, gradient clipping — then validated against
-published benchmark runs from
+Deep RL algorithms written from memory or from the paper in PyTorch, each
+validated against published benchmark runs from
 [CleanRL](https://github.com/vwxyzjn/cleanrl) and
 [Stable-Baselines3](https://github.com/DLR-RM/stable-baselines3).
 
+| Algorithm | Status |
+|---|---|
+| **PPO** | done — matches the CleanRL reference on CartPole-v1 |
+| **SAC** (1812.05905) | in progress — scaffolding and tests only, no implementation yet |
+
+Each algorithm is one self-contained file. There is no shared base class: the
+only things `sac.py` takes from `ppo.py` are `layer_init` and `make_envs`.
+
+The W&B project is still named `ppo-from-scratch` even though the repo is now
+`rl-from-scratch`, so the existing public report and its link below stay valid.
+
 **📊 [Public W&B report: 3 seeds vs CleanRL and SB3](https://wandb.ai/adamthorne91-personal/ppo-from-scratch/reports/PPO-from-scratch:-3-seeds-vs-CleanRL-and-SB3--VmlldzoxNzk0MDIwOA==)**
+
+# PPO
 
 ## Results
 
@@ -66,12 +78,45 @@ Matching a reference under those conditions is weaker evidence of a correct
 *clipped* objective than it appears. The SB3-tuned config is the first setting
 where the clip actually binds (clipfrac ≈ 0.08).
 
-## Validation
+# SAC
 
-GAE was validated before any training, against a fixed trajectory:
+Soft Actor-Critic, the 1812.05905 variant: learned temperature, twin critics, no
+V network. **Not implemented yet** — `sac.py` currently contains signatures and
+contracts only. The scaffolding around it is in place:
+
+- `tests/test_sac.py` — 11 property tests, currently failing by design
+- `scripts/sweep_sac.py` — 3 seeds × 2 envs with rl-baselines3-zoo hyperparameters
+- reference curves cached for both target envs
+
+Targets are **Pendulum-v1** (SAC's standard smoke test, ~20k steps) and
+**LunarLanderContinuous-v3** (500k). The reference is SB3, not CleanRL: CleanRL's
+SAC runs cover MuJoCo only (Hopper, HalfCheetah, Walker2d), so there is nothing
+published from them for these envs.
+
+| Env | SB3 SAC reference |
+|---|---|
+| Pendulum-v1 | ≈ −431 |
+| LunarLanderContinuous-v2 | ≈ +270 |
+
+Two correctness traps specific to off-policy replay, both silent:
+
+- The buffer's `done` must be **`terminated` only**, never `terminated or
+  truncated`. Pendulum-v1 never terminates — it only truncates at 200 steps — so
+  conflating them marks every transition terminal, cuts bootstrapping everywhere,
+  and makes the env unlearnable without raising anything.
+- Under `AutoresetMode.SAME_STEP` the obs returned by `envs.step()` on a done step
+  is **already the reset obs**. The true `s'` is in `info["final_obs"]`.
+  `collect_rollout` in `ppo.py` discards it, which is fine for PPO and wrong for a
+  replay buffer.
+
+
+# Validation
+
+Tests are property-based — invariants that must hold for any correct
+implementation — rather than values copied from a reference.
 
 ```
-pytest tests/ -q          # 14 tests
+pytest tests/ -q          # 14 passing (PPO), 11 failing by design (SAC)
 ```
 
 - `tests/test_gae.py` — advantages match the reference on `fixtures/traj.npz` to
@@ -80,6 +125,11 @@ pytest tests/ -q          # 14 tests
   stored action reproduces its logprob (ratio ≡ 1), entropy starts at
   ln(n_actions), `clipfrac` responds to `clip_coef`, gradient clipping binds,
   value error decreases.
+- `tests/test_sac.py` — actions stay inside the action bounds, `log_prob` matches
+  a histogram estimate of the sampled-action density (catching a missing tanh
+  change-of-variables correction), log-std is clamped, twin critics are
+  independent and depend on the action, the buffer evicts and round-trips
+  termination flags. Failing until `sac.py` is written.
 
 ## Reproducing
 
@@ -96,6 +146,13 @@ python scripts/sweep.py                                # 6 runs, ~7 min
 python scripts/sweep.py --tuned --envs LunarLander-v3  # 3 runs, ~4 min
 python scripts/plot_curves.py --env CartPole-v1 --entity YOUR_ENTITY
 python scripts/make_report.py --entity YOUR_ENTITY
+
+# SAC (once sac.py is implemented)
+python scripts/fetch_reference.py --source sb3_sac Pendulum-v1
+python scripts/fetch_reference.py --source sb3_sac LunarLanderContinuous-v2
+python scripts/sweep_sac.py --dry-run                  # 2k steps, no W&B
+python scripts/sweep_sac.py --envs Pendulum-v1         # 3 seeds, fast
+python scripts/sweep_sac.py                            # both envs
 ```
 
 `fetch_reference.py` uses W&B's unauthenticated GraphQL endpoint, so it needs no
@@ -106,7 +163,7 @@ Note the openrlbenchmark projects don't share a schema: the env id lives under
 `env_id` in `cleanrl` but `env` in `sb3`, and return is `charts/episodic_return`
 vs `rollout/ep_rew_mean`. `SOURCES` in `fetch_reference.py` records the mapping.
 
-## Configuration (CleanRL defaults)
+## PPO configuration (CleanRL defaults)
 
 | | |
 |---|---|
@@ -123,9 +180,11 @@ vs `rollout/ep_rew_mean`. `SOURCES` in `fetch_reference.py` records the mapping.
 
 | Path | |
 |---|---|
-| `ppo.py` | everything: GAE, rollout loop, agent, update, training loop |
-| `wandb_logger.py` | logging glue, kept out of `ppo.py` so it runs offline |
-| `scripts/sweep.py` | 3 seeds × 2 envs, `--tuned` for the SB3 config |
+| `ppo.py` | PPO: GAE, rollout loop, agent, update, training loop |
+| `sac.py` | SAC: buffer, tanh-Gaussian actor, twin critics, training loop |
+| `wandb_logger.py` | logging glue, kept out of the algorithm files so they run offline |
+| `scripts/sweep.py` | PPO: 3 seeds × 2 envs, `--tuned` for the SB3 config |
+| `scripts/sweep_sac.py` | SAC: 3 seeds × 2 envs |
 | `scripts/fetch_reference.py` | pull and cache published baselines |
 | `scripts/plot_curves.py` | variance bands and reference overlays |
 | `scripts/make_report.py` | build the W&B report |
