@@ -96,14 +96,18 @@ def test_log_prob_matches_empirical_density(actor, envs):
 
     lo, hi = np.percentile(a, [10, 90])
     hist, edges = np.histogram(a, bins=60, range=(lo, hi), density=True)
-    centers = 0.5 * (edges[1:] + edges[:-1])
+    # density=True normalises so the integral over (lo, hi) is 1, but that range
+    # holds only ~80% of the mass, inflating the estimate by 1/0.8. Scale by the
+    # in-range fraction to recover the true density, or the comparison carries a
+    # systematic ~log(1.25) = 0.22 offset that eats most of the tolerance.
+    in_range = float(((a >= lo) & (a <= hi)).mean())
     idx = np.clip(np.digitize(a, edges) - 1, 0, len(hist) - 1)
     inside = (a > lo) & (a < hi) & (hist[idx] > 0)
 
-    empirical = np.log(hist[idx][inside])
+    empirical = np.log(hist[idx][inside] * in_range)
     reported = lp[inside]
     err = np.abs(empirical - reported).mean()
-    assert err < 0.25, (
+    assert err < 0.10, (
         f"mean |log_prob - log(empirical density)| = {err:.3f}; "
         "suggests the tanh change-of-variables correction is missing or wrong"
     )
