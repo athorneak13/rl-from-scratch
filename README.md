@@ -8,7 +8,7 @@ validated against published benchmark runs from
 | Algorithm | Status |
 |---|---|
 | **PPO** | done — matches the CleanRL reference on CartPole-v1 |
-| **SAC** (1812.05905) | in progress — scaffolding and tests only, no implementation yet |
+| **SAC** (1812.05905) | done — matches SB3 on Pendulum-v1 and LunarLanderContinuous-v3 |
 
 Each algorithm is one self-contained file. There is no shared base class: the
 only things `sac.py` takes from `ppo.py` are `layer_init` and `make_envs`.
@@ -16,7 +16,7 @@ only things `sac.py` takes from `ppo.py` are `layer_init` and `make_envs`.
 The W&B project is still named `ppo-from-scratch` even though the repo is now
 `rl-from-scratch`, so the existing public report and its link below stay valid.
 
-**📊 [Public W&B report: 3 seeds vs CleanRL and SB3](https://wandb.ai/adamthorne91-personal/ppo-from-scratch/reports/PPO-from-scratch:-3-seeds-vs-CleanRL-and-SB3--VmlldzoxNzk0MDIwOA==)**
+**📊 [Public W&B report: PPO and SAC, 3 seeds vs CleanRL and SB3](https://wandb.ai/adamthorne91-personal/ppo-from-scratch/reports/PPO-and-SAC-from-scratch:-3-seeds-vs-CleanRL-and-SB3--VmlldzoxNzk0MDIwOA==)**
 
 # PPO
 
@@ -80,35 +80,46 @@ where the clip actually binds (clipfrac ≈ 0.08).
 
 # SAC
 
-Soft Actor-Critic, the 1812.05905 variant: learned temperature, twin critics, no
-V network. **Not implemented yet** — `sac.py` currently contains signatures and
-contracts only. The scaffolding around it is in place:
+Soft Actor-Critic, the 1812.05905 variant: learned temperature, twin critics with
+EMA targets, no V network. Written from the paper.
 
-- `tests/test_sac.py` — 11 property tests, currently failing by design
-- `scripts/sweep_sac.py` — 3 seeds × 2 envs with rl-baselines3-zoo hyperparameters
-- reference curves cached for both target envs
+| Env | Ours | SB3 SAC | Steps |
+|---|---|---|---|
+| Pendulum-v1 | **−329.76 ± 9.77** | −335.13 ± 8.33 | 20k |
+| LunarLanderContinuous-v3 | **279.08 ± 5.53** | 270.09 ± 4.62 | 500k |
 
-Targets are **Pendulum-v1** (SAC's standard smoke test, ~20k steps) and
-**LunarLanderContinuous-v3** (500k). The reference is SB3, not CleanRL: CleanRL's
-SAC runs cover MuJoCo only (Hopper, HalfCheetah, Walker2d), so there is nothing
-published from them for these envs.
+### Pendulum-v1
 
-| Env | SB3 SAC reference |
-|---|---|
-| Pendulum-v1 | ≈ −431 |
-| LunarLanderContinuous-v2 | ≈ +270 |
+![Pendulum-v1](figures/Pendulum-v1.png)
 
-Two correctness traps specific to off-policy replay, both silent:
+### LunarLanderContinuous-v3
 
-- The buffer's `done` must be **`terminated` only**, never `terminated or
-  truncated`. Pendulum-v1 never terminates — it only truncates at 200 steps — so
-  conflating them marks every transition terminal, cuts bootstrapping everywhere,
-  and makes the env unlearnable without raising anything.
-- Under `AutoresetMode.SAME_STEP` the obs returned by `envs.step()` on a done step
-  is **already the reset obs**. The true `s'` is in `info["final_obs"]`.
-  `collect_rollout` in `ppo.py` discards it, which is fine for PPO and wrong for a
-  replay buffer.
+![LunarLanderContinuous-v3](figures/LunarLanderContinuous-v3.png)
 
+Tracks the reference for the whole run, not just at the endpoint.
+
+Worth putting beside the PPO results above: on discrete LunarLander, PPO with
+CleanRL's defaults peaked near +40 then degraded to −45, and SB3-tuned reached
++118 against a reference of +153. SAC clears +279 on the continuous variant and
+lands slightly ahead of its reference. Not a like-for-like comparison — different
+action space, different algorithm class — but it is the first configuration here
+that simply worked on the harder environment.
+
+## Two traps specific to off-policy replay
+
+Both silent if you get them wrong:
+
+- The buffer stores **`terminated` alone**, never `terminated or truncated`.
+  Pendulum-v1 never terminates — it only truncates at 200 steps — so conflating
+  them marks every transition terminal, cuts bootstrapping everywhere, and makes
+  the env unlearnable without raising anything.
+- Under `AutoresetMode.SAME_STEP` the observation returned by `step()` on a done
+  step is **already the reset observation**. The true successor is in
+  `info["final_obs"]`. Storing the returned one fills the buffer with transitions
+  that jump between episodes.
+
+The reference is SB3's, not CleanRL's: CleanRL benchmarked SAC on MuJoCo only.
+Their LunarLanderContinuous runs are v2 against our v3.
 
 # Validation
 
@@ -116,7 +127,7 @@ Tests are property-based — invariants that must hold for any correct
 implementation — rather than values copied from a reference.
 
 ```
-pytest tests/ -q          # 14 passing (PPO), 11 failing by design (SAC)
+pytest tests/ -q          # 25 tests (14 PPO, 11 SAC)
 ```
 
 - `tests/test_gae.py` — advantages match the reference on `fixtures/traj.npz` to
@@ -129,7 +140,7 @@ pytest tests/ -q          # 14 passing (PPO), 11 failing by design (SAC)
   a histogram estimate of the sampled-action density (catching a missing tanh
   change-of-variables correction), log-std is clamped, twin critics are
   independent and depend on the action, the buffer evicts and round-trips
-  termination flags. Failing until `sac.py` is written.
+  termination flags.
 
 ## Reproducing
 
@@ -147,12 +158,12 @@ python scripts/sweep.py --tuned --envs LunarLander-v3  # 3 runs, ~4 min
 python scripts/plot_curves.py --env CartPole-v1 --entity YOUR_ENTITY
 python scripts/make_report.py --entity YOUR_ENTITY
 
-# SAC (once sac.py is implemented)
+# SAC
 python scripts/fetch_reference.py --source sb3_sac Pendulum-v1
 python scripts/fetch_reference.py --source sb3_sac LunarLanderContinuous-v2
 python scripts/sweep_sac.py --dry-run                  # 2k steps, no W&B
-python scripts/sweep_sac.py --envs Pendulum-v1         # 3 seeds, fast
-python scripts/sweep_sac.py                            # both envs
+python scripts/sweep_sac.py --envs Pendulum-v1         # 3 seeds, ~3 min
+python scripts/sweep_sac.py                            # both envs, ~40 min
 ```
 
 `fetch_reference.py` uses W&B's unauthenticated GraphQL endpoint, so it needs no
@@ -185,6 +196,7 @@ vs `rollout/ep_rew_mean`. `SOURCES` in `fetch_reference.py` records the mapping.
 | `wandb_logger.py` | logging glue, kept out of the algorithm files so they run offline |
 | `scripts/sweep.py` | PPO: 3 seeds × 2 envs, `--tuned` for the SB3 config |
 | `scripts/sweep_sac.py` | SAC: 3 seeds × 2 envs |
+| `scripts/import_reference_runs.py` | re-log cached baselines into our project |
 | `scripts/fetch_reference.py` | pull and cache published baselines |
 | `scripts/plot_curves.py` | variance bands and reference overlays |
 | `scripts/make_report.py` | build the W&B report |

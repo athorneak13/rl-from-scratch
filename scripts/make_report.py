@@ -56,6 +56,40 @@ Two honest observations:
   five hyperparameters still separates the two.
 """
 
+
+SAC_BODY = """\
+Soft Actor-Critic (1812.05905): learned temperature, twin critics with EMA
+targets, no V network. Written from the paper, not from a reference
+implementation.
+
+| Env | Ours | SB3 SAC |
+|---|---|---|
+| Pendulum-v1 | **-329.76 ± 9.77** | -335.13 ± 8.33 |
+| LunarLanderContinuous-v3 | **279.08 ± 5.53** | 270.09 ± 4.62 |
+
+Both match, and LunarLanderContinuous tracks the reference curve for the whole
+run rather than only converging to the same endpoint.
+
+Worth contrasting with the PPO results above: on discrete LunarLander, PPO with
+CleanRL's defaults peaked near +40 and then degraded to -45, and even SB3-tuned
+only reached +118. SAC clears +279 on the continuous variant. Different problem,
+so not a like-for-like comparison — but it is the first configuration in this
+repo that simply worked on the harder environment.
+
+Two correctness traps specific to off-policy replay, both silent if wrong:
+
+- The buffer stores `terminated` alone, never `terminated or truncated`.
+  Pendulum-v1 never terminates — it only truncates at 200 steps — so conflating
+  them would mark every transition terminal and cut bootstrapping everywhere.
+- Under `AutoresetMode.SAME_STEP` the observation returned by `step()` on a done
+  step is already the reset observation; the true successor is in
+  `info["final_obs"]`. Storing the returned one fills the buffer with transitions
+  that jump between episodes.
+
+The references are SB3's: CleanRL's SAC benchmark covers MuJoCo only, and its
+LunarLanderContinuous runs are v2 against our v3.
+"""
+
 METHOD_BODY = """\
 ## What this is
 
@@ -150,7 +184,7 @@ def main():
     )
     args = p.parse_args()
 
-    TITLE = "PPO from scratch: 3 seeds vs CleanRL and SB3"
+    TITLE = "PPO and SAC from scratch: 3 seeds vs CleanRL and SB3"
     DESC = ("From-scratch PPO on CartPole-v1 and LunarLander-v3, 3 seeds each with "
             "variance bands, against published CleanRL and SB3 baselines.")
 
@@ -170,6 +204,8 @@ def main():
         )
 
     cartpole = ours(args.entity, args.project, "CartPole-v1", "CartPole-v1 (ours)")
+    pendulum = ours(args.entity, args.project, "Pendulum-v1", "Pendulum-v1 (SAC)")
+    llc = ours(args.entity, args.project, "LunarLanderContinuous-v3", "LunarLanderContinuous-v3 (SAC)")
     lunar = ours(args.entity, args.project, "LunarLander-v3", "LunarLander-v3 (ours, both configs)")
 
     report.blocks = [
@@ -192,6 +228,24 @@ def main():
                 line("Episodic return by config — ours vs SB3", [OUR_METRIC], range_y=(-300, 300)),
                 diagnostics("approx_kl", "losses/approx_kl"),
                 diagnostics("clipfrac — binds only in the tuned config", "losses/clipfrac"),
+            ],
+        ),
+        wr.H1(text="SAC — matches SB3 on both continuous envs"),
+        wr.MarkdownBlock(text=SAC_BODY),
+        wr.H2(text="Pendulum-v1"),
+        wr.PanelGrid(
+            runsets=[pendulum],
+            panels=[
+                line("Episodic return — ours vs SB3 SAC", [OUR_METRIC], range_y=(-1600, 0)),
+                diagnostics("alpha — autotuned temperature", "losses/alpha"),
+            ],
+        ),
+        wr.H2(text="LunarLanderContinuous-v3"),
+        wr.PanelGrid(
+            runsets=[llc],
+            panels=[
+                line("Episodic return — ours vs SB3 SAC", [OUR_METRIC], range_y=(-300, 320)),
+                diagnostics("alpha — autotuned temperature", "losses/alpha"),
             ],
         ),
     ]
