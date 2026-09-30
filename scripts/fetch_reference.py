@@ -66,6 +66,16 @@ SOURCES = {
         metric="rollout/ep_rew_mean",
         label="SB3 SAC",
     ),
+    # Same story for TD3: CleanRL's runs cover MuJoCo envs only (checked
+    # 2026-09-29, 63 runs, none on Pendulum or LunarLanderContinuous).
+    "sb3_td3": dict(
+        project="sb3",
+        env_key="env",
+        algo_key="algo",
+        algo="td3",
+        metric="rollout/ep_rew_mean",
+        label="SB3 TD3",
+    ),
 }
 
 

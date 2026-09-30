@@ -47,6 +47,16 @@ IMPORTS = {
         "LunarLanderContinuous-v3",
         "openrlbenchmark/sb3 sac LunarLanderContinuous-v2",
     ),
+    "sb3_td3_Pendulum-v1.npz": (
+        "sb3_td3_reference",
+        "Pendulum-v1",
+        "openrlbenchmark/sb3 td3 Pendulum-v1 (zoo config: 10k warmup, gamma 0.98, 400x300)",
+    ),
+    "sb3_td3_LunarLanderContinuous-v2.npz": (
+        "sb3_td3_reference",
+        "LunarLanderContinuous-v3",
+        "openrlbenchmark/sb3 td3 LunarLanderContinuous-v2 (300k steps)",
+    ),
 }
 
 

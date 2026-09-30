@@ -15,6 +15,7 @@ Usage:
 
 import argparse
 import pathlib
+import warnings
 
 import numpy as np
 
@@ -24,16 +25,21 @@ FIG_DIR = ROOT / "figures"
 METRIC = "charts/episodic_return"
 GRID_POINTS = 400
 
-# Which cached reference belongs to which env, and what to call it.
-# LunarLander maps to SB3's v2 runs because CleanRL never benchmarked it.
+# Which cached references belong to which env: (file, label, colour).
+# LunarLander maps to SB3's v2 runs because CleanRL never benchmarked it, and
+# CleanRL's SAC/TD3 runs are MuJoCo-only, so SB3 is the continuous reference.
 REFERENCES = {
-    "CartPole-v1": ("cleanrl_ppo_CartPole-v1.npz", "CleanRL reference"),
-    "LunarLander-v3": ("sb3_ppo_LunarLander-v2.npz", "SB3 reference (v2)"),
-    "Pendulum-v1": ("sb3_sac_Pendulum-v1.npz", "SB3 SAC reference"),
-    "LunarLanderContinuous-v3": (
-        "sb3_sac_LunarLanderContinuous-v2.npz",
-        "SB3 SAC reference (v2)",
-    ),
+    "CartPole-v1": [("cleanrl_ppo_CartPole-v1.npz", "CleanRL reference", "tab:gray")],
+    "LunarLander-v3": [("sb3_ppo_LunarLander-v2.npz", "SB3 reference (v2)", "tab:gray")],
+    "Pendulum-v1": [
+        ("sb3_sac_Pendulum-v1.npz", "SB3 SAC reference", "tab:gray"),
+        # zoo config differs from ours (10k warmup, gamma 0.98, 400x300)
+        ("sb3_td3_Pendulum-v1.npz", "SB3 TD3 reference (zoo config)", "tab:brown"),
+    ],
+    "LunarLanderContinuous-v3": [
+        ("sb3_sac_LunarLanderContinuous-v2.npz", "SB3 SAC reference (v2)", "tab:gray"),
+        ("sb3_td3_LunarLanderContinuous-v2.npz", "SB3 TD3 reference (v2)", "tab:brown"),
+    ],
 }
 
 # Our experiment variants: exp_name -> (legend label, colour)
@@ -41,6 +47,7 @@ VARIANTS = {
     "ppo": ("ours (CleanRL defaults)", "tab:blue"),
     "ppo_tuned": ("ours (SB3-tuned config)", "tab:green"),
     "sac": ("ours (SAC)", "tab:orange"),
+    "td3": ("ours (TD3)", "tab:red"),
 }
 
 
@@ -64,21 +71,27 @@ def to_grid(curves, grid):
         if len(xs) < 2:
             continue
         order = np.argsort(xs)
-        rows.append(np.interp(grid, np.asarray(xs)[order], smooth(np.asarray(ys))[order]))
+        x = np.asarray(xs)[order]
+        row = np.interp(grid, x, smooth(np.asarray(ys))[order])
+        # np.interp holds the end values flat; a run that stopped early (SB3's
+        # TD3 LunarLander runs end at 300k) must not look like it kept going.
+        row[(grid < x[0]) | (grid > x[-1])] = np.nan
+        rows.append(row)
     return np.vstack(rows) if rows else None
 
 
 def load_reference(env_id):
-    entry = REFERENCES.get(env_id)
-    if not entry:
-        return None, None
-    path = REF_DIR / entry[0]
-    if not path.exists():
-        print(f"  (reference {path.name} not cached — run fetch_reference.py)")
-        return None, None
-    data = np.load(path)
-    seeds = sorted({k.rsplit("_", 1)[0] for k in data.files})
-    return [(data[f"{s}_x"], data[f"{s}_y"]) for s in seeds], entry[1]
+    """-> list of (curves, label, colour), one per cached reference."""
+    refs = []
+    for fname, label, color in REFERENCES.get(env_id, []):
+        path = REF_DIR / fname
+        if not path.exists():
+            print(f"  (reference {path.name} not cached — run fetch_reference.py)")
+            continue
+        data = np.load(path)
+        seeds = sorted({k.rsplit("_", 1)[0] for k in data.files})
+        refs.append(([(data[f"{s}_x"], data[f"{s}_y"]) for s in seeds], label, color))
+    return refs
 
 
 def load_ours(entity, project, env_id, exp_name):
@@ -109,8 +122,15 @@ def load_ours(entity, project, env_id, exp_name):
 
 
 def band(ax, grid, rows, color, label, lw=2):
-    ax.plot(grid, rows.mean(axis=0), color=color, lw=lw, label=f"{label} (n={len(rows)})")
-    ax.fill_between(grid, rows.min(axis=0), rows.max(axis=0), color=color, alpha=0.18, lw=0)
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN columns past a run's end
+        mean, lo, hi = np.nanmean(rows, 0), np.nanmin(rows, 0), np.nanmax(rows, 0)
+    # Only where every seed has data: seeds end at slightly different steps, and
+    # a tail averaged over whichever seed ran longest makes a spurious jump.
+    partial = np.isnan(rows).any(axis=0)
+    mean[partial] = lo[partial] = hi[partial] = np.nan
+    ax.plot(grid, mean, color=color, lw=lw, label=f"{label} (n={len(rows)})")
+    ax.fill_between(grid, lo, hi, color=color, alpha=0.18, lw=0)
 
 
 def main():
@@ -126,7 +146,7 @@ def main():
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    ref, ref_label = load_reference(args.env)
+    refs = load_reference(args.env)
     ours = {}
     if args.entity:
         for exp_name in VARIANTS:
@@ -134,7 +154,9 @@ def main():
             if c:
                 ours[exp_name] = c
 
-    all_curves = list(ref or []) + [c for cs in ours.values() for c in cs]
+    all_curves = [c for curves, _, _ in refs for c in curves] + [
+        c for cs in ours.values() for c in cs
+    ]
     if not all_curves:
         raise SystemExit(f"nothing to plot for {args.env}")
 
@@ -142,10 +164,10 @@ def main():
     grid = np.linspace(min(xs), max(xs), GRID_POINTS)
 
     fig, ax = plt.subplots(figsize=(7.5, 4.8))
-    if ref:
-        rows = to_grid(ref, grid)
+    for curves, label, color in refs:
+        rows = to_grid(curves, grid)
         if rows is not None:
-            band(ax, grid, rows, "tab:gray", ref_label)
+            band(ax, grid, rows, color, label)
     for exp_name, curves in ours.items():
         rows = to_grid(curves, grid)
         if rows is not None:
@@ -158,7 +180,7 @@ def main():
     # SAC figures.
     algos = sorted({e.split("_")[0].upper() for e in ours} or {""})
     title = f"{'/'.join(a for a in algos if a)} on {args.env}".strip()
-    if not ref:
+    if not refs:
         title += "  (no published reference)"
     ax.set_title(title)
     ax.legend(loc="lower right", frameon=False, fontsize=9)

@@ -9,9 +9,12 @@ validated against published benchmark runs from
 |---|---|
 | **PPO** | done — matches the CleanRL reference on CartPole-v1 |
 | **SAC** (1812.05905) | done — matches SB3 on Pendulum-v1 and LunarLanderContinuous-v3 |
+| **TD3** (1802.09477) | done — matches our SAC on LunarLanderContinuous-v3; slower start on Pendulum-v1 |
 
 Each algorithm is one self-contained file. There is no shared base class: the
-only things `sac.py` takes from `ppo.py` are `layer_init` and `make_envs`.
+only things `sac.py` takes from `ppo.py` are `layer_init` and `make_envs`, and
+`td3.py` takes only `make_envs`. The replay buffer is copied into `td3.py` rather
+than shared, so each file reads top to bottom.
 
 The W&B project is still named `ppo-from-scratch` even though the repo is now
 `rl-from-scratch`, so the existing public report and its link below stay valid.
@@ -121,13 +124,45 @@ Both silent if you get them wrong:
 The reference is SB3's, not CleanRL's: CleanRL benchmarked SAC on MuJoCo only.
 Their LunarLanderContinuous runs are v2 against our v3.
 
+# TD3
+
+Twin Delayed DDPG, 1802.09477: deterministic actor, clipped double-Q, target policy
+smoothing, delayed actor and target updates. Written from the paper. Same
+budgets, seeds and shared hyperparameters as SAC above; TD3's three noise terms
+are the paper's (0.1, 0.2, clip 0.5), scaled by the action range.
+
+Mean of the last 100 episodes per seed:
+
+| Env | TD3 median | TD3 mean ± std | SAC median | SAC mean ± std | SB3 TD3 | Steps |
+|---|---|---|---|---|---|---|
+| Pendulum-v1 | **−417.80** | −407.59 ± 19.45 | −332.46 | −329.76 ± 9.77 | −1076.52 ± 19.29 * | 20k |
+| LunarLanderContinuous-v3 | **281.14** | 275.23 ± 8.76 | 282.75 | 279.08 ± 5.53 | 217.22 ± 18.51 † | 500k |
+
+\* SB3's zoo config for Pendulum is a different experiment: 10k random warmup
+steps, gamma 0.98, 400×300 nets. Not like-for-like.
+† SB3's TD3 runs stop at 300k steps, v2 against our v3.
+
+**LunarLanderContinuous: matches SAC.** The medians are 1.6 apart, well inside
+seed spread. TD3 starts slower, reaching ~250 around 300k steps where SAC does by
+~150k, and the curves overlap from ~350k. This is the env that tests the
+termination mask: Pendulum never terminates, so a wrong `(1 - d)` only shows here.
+
+**Pendulum: the same plateau, reached later.** From about episode 40 all three
+seeds hold −105 to −220 per 10 episodes, the same as SAC. The gap is the ~15
+episodes (~3k steps) after warmup, where TD3 does worse than random while SAC is
+already improving. At 20k steps Pendulum is exactly 100 episodes, so "last 100"
+is the whole run and that start costs ~85.
+
+CleanRL's TD3 benchmark is MuJoCo-only (63 runs, none on either env here), so
+SB3 is the reference again.
+
 # Validation
 
 Tests are property-based — invariants that must hold for any correct
 implementation — rather than values copied from a reference.
 
 ```
-pytest tests/ -q          # 25 tests (14 PPO, 11 SAC)
+pytest tests/ -q          # 25 tests (14 PPO, 11 SAC; TD3 has none yet)
 ```
 
 - `tests/test_gae.py` — advantages match the reference on `fixtures/traj.npz` to
@@ -164,6 +199,13 @@ python scripts/fetch_reference.py --source sb3_sac LunarLanderContinuous-v2
 python scripts/sweep_sac.py --dry-run                  # 2k steps, no W&B
 python scripts/sweep_sac.py --envs Pendulum-v1         # 3 seeds, ~3 min
 python scripts/sweep_sac.py                            # both envs, ~40 min
+
+# TD3
+python scripts/fetch_reference.py --source sb3_td3 Pendulum-v1 LunarLanderContinuous-v2
+python scripts/sweep_td3.py --dry-run                  # 2k steps, no W&B
+python scripts/sweep_td3.py --envs Pendulum-v1         # 3 seeds, ~3 min
+python scripts/sweep_td3.py                            # both envs, ~1-2 h
+python scripts/compare_final.py --env LunarLanderContinuous-v3   # per seed + median, SAC vs TD3
 ```
 
 `fetch_reference.py` uses W&B's unauthenticated GraphQL endpoint, so it needs no
@@ -193,9 +235,12 @@ vs `rollout/ep_rew_mean`. `SOURCES` in `fetch_reference.py` records the mapping.
 |---|---|
 | `ppo.py` | PPO: GAE, rollout loop, agent, update, training loop |
 | `sac.py` | SAC: buffer, tanh-Gaussian actor, twin critics, training loop |
+| `td3.py` | TD3: buffer, deterministic actor, twin critics, training loop |
 | `wandb_logger.py` | logging glue, kept out of the algorithm files so they run offline |
 | `scripts/sweep.py` | PPO: 3 seeds × 2 envs, `--tuned` for the SB3 config |
 | `scripts/sweep_sac.py` | SAC: 3 seeds × 2 envs |
+| `scripts/sweep_td3.py` | TD3: 3 seeds × 2 envs, SAC's shared hyperparameters |
+| `scripts/compare_final.py` | final return per seed and median across seeds, from W&B |
 | `scripts/import_reference_runs.py` | re-log cached baselines into our project |
 | `scripts/fetch_reference.py` | pull and cache published baselines |
 | `scripts/plot_curves.py` | variance bands and reference overlays |
