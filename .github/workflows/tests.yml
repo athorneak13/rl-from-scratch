@@ -1,0 +1,26 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+      # Only what the tests import. The tests use CartPole and Pendulum, so the
+      # box2d/swig/pygame stack in requirements.txt (LunarLander, rendering) is
+      # skipped; versions still come from requirements.txt so the pins live in
+      # one place. CPU-only torch keeps the download small.
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install "$(grep -E '^torch==' requirements.txt)" --index-url https://download.pytorch.org/whl/cpu
+          pip install $(grep -E '^(numpy|gymnasium|pytest)==' requirements.txt)
+      - name: Run tests
+        run: pytest tests/ -q

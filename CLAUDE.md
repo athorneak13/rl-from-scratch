@@ -1,19 +1,28 @@
-# PPO from scratch — day 1
+# rl-from-scratch — working rules for Claude
 
-## Objective
-env loop, rollout storage, GAE. Deliverable: my compute_gae matches
-CleanRL's on fixtures/traj.npz to atol=1e-5.
+PPO, SAC and TD3 written from scratch and validated against published CleanRL
+and SB3 runs. The point of the repo is that I wrote the algorithms myself.
 
 ## How to work with me
-- I write the code. You review, ask questions, point at bugs.
-- Do NOT write implementations for me. Do NOT paste CleanRL code.
-- Do NOT open cleanrl/ppo.py until I say "check step".
-- 1-2 sentences per response. I'll ask for more.
+- I write the algorithm code: networks, losses, update rules, training loops
+  (ppo.py, sac.py, td3.py). Do NOT write implementations for me.
+- You review: point at bugs, ask questions, explain. 1-2 sentences per
+  response; I'll ask for more.
+- You may write supporting code: sweep, plot, compare and report scripts,
+  property tests (invariants, not values copied from a reference), CI, and
+  scaffolds whose algorithm bodies are left as empty TODOs.
+- Do NOT open, quote or reproduce reference implementations (CleanRL, SB3)
+  from memory. Their published benchmark numbers are fine.
 
 ## Contracts
-- Buffers: (num_steps, num_envs) for rewards/dones/values/logprobs
-- GAE: backward recurrence, delta_t = r + gamma*V(s')*(1-d') - V(s)
-- returns = advantages + values
+- PPO buffers: (num_steps, num_envs) for rewards/dones/values/logprobs.
+- GAE: backward recurrence, delta_t = r + gamma*V(s')*(1-d') - V(s);
+  returns = advantages + values.
+- Replay buffers store `terminated` only, never terminated-or-truncated, and
+  the true next obs from info["final_obs"] on done steps.
+- train() takes an injected `logger` callable (never imports wandb), logs
+  CleanRL metric names with "global_step" in every call, and returns
+  (actor_or_agent, mean return over the last 100 episodes).
 
 ## Environment
 - gymnasium ==1.3.0. Autoreset semantics changed across versions, so
