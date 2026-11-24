@@ -46,6 +46,10 @@ REFERENCES = {
 VARIANTS = {
     "ppo": ("ours (CleanRL defaults)", "tab:blue"),
     "ppo_tuned": ("ours (SB3-tuned config)", "tab:green"),
+    "ppo_tuned_no_vclip": ("ours (tuned, no value clip)", "tab:purple"),
+    "ppo_tuned_const_lr": ("ours (tuned, constant 3e-4 LR)", "tab:olive"),
+    "ppo_tuned_trunc_boot": ("ours (tuned, truncation bootstrap)", "tab:cyan"),
+    "ppo_tuned_no_vclip_trunc_boot": ("ours (tuned, no value clip + trunc. bootstrap)", "tab:pink"),
     "sac": ("ours (SAC)", "tab:orange"),
     "td3": ("ours (TD3)", "tab:red"),
 }
@@ -63,6 +67,25 @@ def smooth(y, window=21):
     half = window // 2
     padded = np.pad(y, half, mode="edge")
     return np.convolve(padded, np.ones(window) / window, mode="valid")[: len(y)]
+
+
+def rolling100(curves):
+    """Per-episode returns -> mean of the last <=100 episodes at each point.
+
+    That's what SB3 logs (rollout/ep_rew_mean). Plotting our per-episode returns
+    against it flatters us: theirs lags by construction, and on Pendulum, where
+    100 episodes is the whole run, it's a running average of everything so far.
+    Against an SB3 reference, ours are drawn on the same basis.
+    """
+    out = []
+    for xs, ys in curves:
+        order = np.argsort(xs, kind="stable")  # ties keep logged order
+        xs, ys = np.asarray(xs)[order], np.asarray(ys)[order]
+        c = np.cumsum(np.insert(ys, 0, 0.0))
+        i = np.arange(1, len(ys) + 1)
+        n = np.minimum(i, 100)
+        out.append((xs, (c[i] - c[i - n]) / n))
+    return out
 
 
 def to_grid(curves, grid):
@@ -139,6 +162,8 @@ def main():
     p.add_argument("--entity", default=None)
     p.add_argument("--project", default="ppo-from-scratch")
     p.add_argument("--out", default=None)
+    p.add_argument("--variants", nargs="+", choices=sorted(VARIANTS), default=None,
+                   help="which of our exp_names to plot (default: all that exist)")
     args = p.parse_args()
 
     import matplotlib
@@ -149,7 +174,7 @@ def main():
     refs = load_reference(args.env)
     ours = {}
     if args.entity:
-        for exp_name in VARIANTS:
+        for exp_name in args.variants or VARIANTS:
             c = load_ours(args.entity, args.project, args.env, exp_name)
             if c:
                 ours[exp_name] = c
@@ -168,14 +193,15 @@ def main():
         rows = to_grid(curves, grid)
         if rows is not None:
             band(ax, grid, rows, color, label)
+    rolling = any(f.startswith("sb3_") for f, _, _ in REFERENCES.get(args.env, []))
     for exp_name, curves in ours.items():
-        rows = to_grid(curves, grid)
+        rows = to_grid(rolling100(curves) if rolling else curves, grid)
         if rows is not None:
             label, color = VARIANTS[exp_name]
             band(ax, grid, rows, color, label)
 
     ax.set_xlabel("global_step")
-    ax.set_ylabel("episodic return")
+    ax.set_ylabel("episodic return" + (" (rolling 100-episode mean, as SB3 logs)" if rolling else ""))
     # Title follows what was actually plotted; hardcoding "PPO" mislabels the
     # SAC figures.
     algos = sorted({e.split("_")[0].upper() for e in ours} or {""})

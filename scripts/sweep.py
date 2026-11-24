@@ -7,6 +7,7 @@ Usage:
     python scripts/sweep.py --dry-run                  # 20k steps, no W&B
     python scripts/sweep.py --envs CartPole-v1         # one env, 3 seeds, tracked
     python scripts/sweep.py                            # the full deliverable
+    python scripts/sweep.py --tuned --ablation no_vclip --envs LunarLander-v3
 """
 
 import argparse
@@ -61,10 +62,29 @@ TUNED = {
     ),
 }
 
+# One change at a time on top of TUNED, to find what separates it from SB3's
+# zoo run. TUNED inherits two CleanRL defaults that SB3's PPO doesn't use:
+# value clipping (SB3's clip_range_vf defaults to None) and LR annealing (SB3
+# uses a constant 3e-4). The value clip is ±clip_coef = ±0.2 in return units,
+# which LunarLander's ~-200..300 returns make bind almost always (see ppo.py).
+# Logged as exp_name=ppo_tuned_<name>.
+ABLATIONS = {
+    "no_vclip": dict(clip_vloss=False),
+    "const_lr": dict(anneal_lr=False, lr=3e-4),
+    # SB3 adds gamma * V(final obs) to the reward on time-limit truncation
+    # rather than treating the cutoff as a terminal state.
+    "trunc_boot": dict(bootstrap_truncation=True),
+    # const_lr is left out: on its own it made things worse.
+    "no_vclip_trunc_boot": dict(clip_vloss=False, bootstrap_truncation=True),
+}
 
-def run_one(env_id, seed, total_timesteps, track, project, entity, tuned=False):
+
+def run_one(env_id, seed, total_timesteps, track, project, entity, tuned=False, ablation=None):
     hparams = TUNED[env_id] if tuned else HPARAMS
     exp_name = "ppo_tuned" if tuned else "ppo"
+    if ablation:
+        hparams = dict(hparams, **ABLATIONS[ablation])
+        exp_name = f"{exp_name}_{ablation}"
     config = dict(hparams, env_id=env_id, seed=seed, total_timesteps=total_timesteps)
     logger = make_logger(
         track, env_id=env_id, seed=seed, config=config, project=project,
@@ -103,6 +123,11 @@ def main():
         action="store_true",
         help="use the rl-baselines3-zoo tuned config; logs as exp_name=ppo_tuned",
     )
+    p.add_argument(
+        "--ablation",
+        choices=sorted(ABLATIONS),
+        help="apply one ABLATIONS override on top of the chosen config",
+    )
     args = p.parse_args()
 
     track = not args.dry_run
@@ -111,14 +136,15 @@ def main():
         if missing:
             raise SystemExit(f"no tuned config for: {missing}")
     total = len(args.envs) * len(args.seeds)
-    label = "ppo_tuned" if args.tuned else "ppo"
+    label = ("ppo_tuned" if args.tuned else "ppo") + (f"_{args.ablation}" if args.ablation else "")
     print(f"{total} runs ({label}): envs={args.envs} seeds={args.seeds} track={track}\n")
 
     for env_id in args.envs:
         budget = 20_000 if args.dry_run else BUDGETS.get(env_id, 500_000)
         for seed in args.seeds:
             print(f"[{env_id} seed={seed}] {budget:,} steps")
-            run_one(env_id, seed, budget, track, args.project, args.entity, tuned=args.tuned)
+            run_one(env_id, seed, budget, track, args.project, args.entity,
+                    tuned=args.tuned, ablation=args.ablation)
 
 
 if __name__ == "__main__":

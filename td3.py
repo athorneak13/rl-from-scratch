@@ -128,6 +128,19 @@ class QNetwork(nn.Module):
         return x
 
 
+def target_action(target_actor, next_obs, policy_noise, noise_clip):
+    with torch.no_grad():
+        a2 = target_actor(next_obs)
+        a2_noise = torch.clip(torch.randn_like(a2)*policy_noise*target_actor.action_scale, -noise_clip*target_actor.action_scale, noise_clip*target_actor.action_scale)
+        a2 = torch.clip(a2 + a2_noise, target_actor.action_bias - target_actor.action_scale, target_actor.action_bias + target_actor.action_scale)
+        return a2
+
+def soft_update(net, target_net, tau):
+    #polyak average: target <- tau * net + (1 - tau) * target, in place
+    with torch.no_grad():
+        for p, p_targ in zip(net.parameters(), target_net.parameters()):
+            p_targ.data.copy_(tau * p.data + (1 - tau) * p_targ.data)
+
 def train(
     env_id="Pendulum-v1",
     seed=1,
@@ -146,7 +159,9 @@ def train(
     exploration_noise=0.1,
     policy_noise=0.2,
     noise_clip=0.5,
+    pretanh_penalty=0.0,
     device="cpu",
+    
 ):
     """Train TD3 to a fixed step budget. No early stopping.
 
@@ -157,6 +172,8 @@ def train(
         exploration_noise: std of the Gaussian added to mu(s) when acting.
         policy_noise:      std of the target policy smoothing noise.
         noise_clip:        smoothing noise is clipped to [-noise_clip, noise_clip].
+        All three are in units of action_scale, as in the paper, which assumes
+        actions in [-1, 1]; on Pendulum ([-2, 2]) the absolute values double.
 
     Metrics to log, matching sac.py where the concept is shared:
         charts/episodic_return   charts/SPS
@@ -233,14 +250,12 @@ def train(
                     obs_batch, actions_batch, rewards_batch, next_obs_batch, terminated_batch = replay_buffer.sample(batch_size)
 
                     with torch.no_grad():
-                        a2 = target_actor(next_obs_batch)
-                        a2_noise = torch.clip(torch.randn_like(a2)*policy_noise*actor.action_scale, -noise_clip*actor.action_scale, noise_clip*actor.action_scale)
-                        a2 = torch.clip(a2 + a2_noise, low, high)
+                        a2 = target_action(target_actor, next_obs_batch, policy_noise, noise_clip)
                         target_q1 = target_critic1(next_obs_batch, a2)
                         target_q2 = target_critic2(next_obs_batch, a2)
                         y = rewards_batch + gamma * (1 - terminated_batch) * torch.min(target_q1, target_q2)
 
-                    # TODO: critic update
+                    # critic update
                     q1 = critic1(obs_batch, actions_batch)
                     q2 = critic2(obs_batch, actions_batch)
 
@@ -252,26 +267,18 @@ def train(
                     
                     if global_step % policy_frequency == 0:
                         pg_action_batch = actor(obs_batch)
-                        pg_loss = -1.0 * critic1(obs_batch, pg_action_batch).mean()
+                        pre = actor.actor_net[:-1](obs_batch)
+                        pg_loss = -1.0 * critic1(obs_batch, pg_action_batch).mean() + pretanh_penalty * pre.pow(2).mean()
 
                         actor_optimizer.zero_grad()
                         pg_loss.backward()
                         actor_optimizer.step()
 
             
-                        #soft update of both targets
-                        with torch.no_grad():
-                            for p, p_targ in zip(critic1.parameters(), target_critic1.parameters()):
-                                p_targ.data.copy_(tau * p.data + (1 - tau) * p_targ.data)
-
-                            for p, p_targ in zip(critic2.parameters(), target_critic2.parameters()):
-                                 p_targ.data.copy_(tau * p.data + (1 - tau) * p_targ.data)
-
-                            for p, p_targ in zip(actor.parameters(), target_actor.parameters()):
-                                p_targ.data.copy_(tau * p.data + (1 - tau) * p_targ.data)
-                                
-
-
+                        #soft update of all three targets
+                        soft_update(critic1, target_critic1, tau)
+                        soft_update(critic2, target_critic2, tau)
+                        soft_update(actor, target_actor, tau)
 
             if global_step % 100 == 0:
                 metrics = {

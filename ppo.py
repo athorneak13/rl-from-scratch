@@ -67,7 +67,7 @@ def make_envs(env_id="CartPole-v1", num_envs=4, seed=1):
     return envs
 
 
-def collect_rollout(envs, num_steps, agent=None, device="cpu", next_obs=None, next_done=None):
+def collect_rollout(envs, num_steps, agent=None, device="cpu", next_obs=None, next_done=None, gamma=0.99, bootstrap_truncation=False):
     """Run the env loop and fill the rollout buffers.
 
     Args:
@@ -129,6 +129,13 @@ def collect_rollout(envs, num_steps, agent=None, device="cpu", next_obs=None, ne
             episode_returns += info["episode"]["r"][mask].tolist()
         
         rewards[t] = torch.as_tensor(reward, dtype=torch.float32, device=device)
+        if bootstrap_truncation and agent:
+            truncated_not_terminated_envs = np.where(np.logical_and(trunc, ~term))[0]
+            for env in truncated_not_terminated_envs:
+                final_obs = torch.as_tensor(info["final_obs"][env], device=device, dtype=torch.float32).unsqueeze(0)
+                with torch.no_grad():
+                    rewards[t, env] += gamma * agent.get_value(final_obs).item()
+            
         next_obs = torch.as_tensor(next_obs, dtype=torch.float32, device=device)
         next_done = torch.as_tensor(np.logical_or(term, trunc), dtype=torch.float32, device=device)
 
@@ -346,7 +353,8 @@ def train(
         ent_coef=0.01, 
         vf_coef=0.5,
         max_grad_norm=0.5,
-        device="cpu"
+        device="cpu", 
+        bootstrap_truncation=False
 
     ):
     """Train for total_timesteps // (num_steps * num_envs)
@@ -385,7 +393,7 @@ def train(
             frac = 1.0 - iteration/num_iterations
             optimizer.param_groups[0]["lr"] = frac * lr
         
-        rollout_dict = collect_rollout(envs, num_steps, agent=agent, device=device, next_obs=next_obs, next_done=next_done)
+        rollout_dict = collect_rollout(envs, num_steps, agent=agent, device=device, next_obs=next_obs, next_done=next_done, gamma=gamma, bootstrap_truncation=bootstrap_truncation)
         recent_returns.extend(rollout_dict["episode_returns"])
 
         # rollout dict {
