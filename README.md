@@ -37,9 +37,9 @@ but didn't write the algorithms or read reference implementations. It did write
 supporting code: the sweep, plotting and comparison scripts, property tests, and CI.
 
 The W&B project is still named `ppo-from-scratch` even though the repo is now
-`rl-from-scratch`, so the existing public report and its link below stay valid.
+`rl-from-scratch`, so links to the public report stay valid.
 
-**📊 [Public W&B report: PPO and SAC, 3 seeds vs CleanRL and SB3 (predates TD3 and the ablations)](https://wandb.ai/adamthorne91-personal/ppo-from-scratch/reports/PPO-and-SAC-from-scratch:-3-seeds-vs-CleanRL-and-SB3--VmlldzoxNzk0MDIwOA==)**
+**📊 [Public W&B report: PPO, SAC and TD3 from scratch vs CleanRL and SB3](https://wandb.ai/adamthorne91-personal/ppo-from-scratch/reports/PPO,-SAC-and-TD3-from-scratch-vs-CleanRL-and-SB3--VmlldzoxNzk0MDIwOA==)**
 
 # PPO
 
