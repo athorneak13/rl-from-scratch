@@ -2,8 +2,8 @@
 
 [![tests](https://github.com/athorneak13/rl-from-scratch/actions/workflows/tests.yml/badge.svg)](https://github.com/athorneak13/rl-from-scratch/actions/workflows/tests.yml)
 
-Deep RL algorithms written from memory or from the paper in PyTorch, each
-validated against published benchmark runs from
+PPO, SAC and TD3 implemented from scratch in PyTorch, without consulting
+reference implementations, each validated against published benchmark runs from
 [CleanRL](https://github.com/vwxyzjn/cleanrl) and
 [Stable-Baselines3](https://github.com/DLR-RM/stable-baselines3).
 
@@ -31,7 +31,7 @@ only things `sac.py` takes from `ppo.py` are `layer_init` and `make_envs`, and
 than shared, so each file reads top to bottom.
 
 **How this was built.** I wrote every algorithm file (`ppo.py`, `sac.py`,
-`td3.py`) myself, from memory or the paper. Claude Code worked as a reviewer
+`td3.py`) myself. Claude Code worked as a reviewer
 under the rules in [CLAUDE.md](CLAUDE.md): it pointed at bugs and asked questions,
 but didn't write the algorithms or read reference implementations. It did write
 supporting code: the sweep, plotting and comparison scripts, property tests, and CI.
