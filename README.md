@@ -26,9 +26,9 @@ mean ± std across seeds. Against SB3 the curves above are drawn as a rolling
 number in it is computed from the runs, not typed in.
 
 Each algorithm is one self-contained file. There is no shared base class: the
-only things `sac.py` takes from `ppo.py` are `layer_init` and `make_envs`, and
-`td3.py` takes only `make_envs`. The replay buffer is copied into `td3.py` rather
-than shared, so each file reads top to bottom.
+only thing `sac.py` and `td3.py` take from `ppo.py` is `make_envs`. The replay
+buffer is copied into `td3.py` rather than shared, so each file reads top to
+bottom.
 
 **How this was built.** I wrote every algorithm file (`ppo.py`, `sac.py`,
 `td3.py`) myself. Claude Code worked as a reviewer
@@ -286,6 +286,44 @@ pytest tests/ -q          # 47 tests (18 PPO, 11 SAC, 18 TD3)
 The TD3 and truncation tests were each checked by reintroducing the bug they
 target and confirming the test fails.
 
+## PPO configuration (CleanRL defaults)
+
+| | |
+|---|---|
+| envs × steps | 4 × 128 (batch 512) |
+| learning rate | 2.5e-4, annealed linearly to 0 |
+| γ, λ | 0.99, 0.95 |
+| epochs × minibatches | 4 × 4 |
+| clip coef | 0.2 (policy and value) |
+| entropy, value coef | 0.01, 0.5 |
+| max grad norm | 0.5 |
+| Adam eps | 1e-5 (not torch's 1e-8 default) |
+
+## Layout
+
+| Path | |
+|---|---|
+| `ppo.py` | PPO: GAE, rollout loop, agent, update, training loop |
+| `sac.py` | SAC: buffer, tanh-Gaussian actor, twin critics, training loop |
+| `td3.py` | TD3: buffer, deterministic actor, twin critics, training loop |
+| `wandb_logger.py` | logging glue, kept out of the algorithm files so they run offline |
+| `scripts/sweep.py` | PPO: 3 seeds × 2 envs, `--tuned` for the SB3 config |
+| `scripts/sweep_sac.py` | SAC: 3 seeds × 2 envs |
+| `scripts/sweep_td3.py` | TD3: 3 seeds × 2 envs, SAC's shared hyperparameters |
+| `scripts/compare_final.py` | final return per seed and median across seeds, from W&B |
+| `scripts/td3_slow_start.py` | TD3's slow Pendulum start: saturation measurements and the causal test |
+| `scripts/make_hero.py` | the figure at the top of this README |
+| `results/` | per-run data behind the TD3 slow-start study |
+| `scripts/import_reference_runs.py` | re-log cached baselines into our project |
+| `scripts/fetch_reference.py` | pull and cache published baselines |
+| `scripts/plot_curves.py` | variance bands and reference overlays |
+| `scripts/make_report.py` | build the W&B report |
+| `fixtures/traj.npz` | fixed trajectory for the GAE test |
+| `fixtures/reference/` | cached baseline curves |
+
+Environment: gymnasium 1.3.0 with `AutoresetMode.SAME_STEP` passed explicitly —
+that is load-bearing for what `dones` means in the GAE recurrence.
+
 ## Reproducing
 
 ```bash
@@ -331,41 +369,3 @@ account — the openrlbenchmark projects are world-readable. Only the sweep need
 Note the openrlbenchmark projects don't share a schema: the env id lives under
 `env_id` in `cleanrl` but `env` in `sb3`, and return is `charts/episodic_return`
 vs `rollout/ep_rew_mean`. `SOURCES` in `fetch_reference.py` records the mapping.
-
-## PPO configuration (CleanRL defaults)
-
-| | |
-|---|---|
-| envs × steps | 4 × 128 (batch 512) |
-| learning rate | 2.5e-4, annealed linearly to 0 |
-| γ, λ | 0.99, 0.95 |
-| epochs × minibatches | 4 × 4 |
-| clip coef | 0.2 (policy and value) |
-| entropy, value coef | 0.01, 0.5 |
-| max grad norm | 0.5 |
-| Adam eps | 1e-5 (not torch's 1e-8 default) |
-
-## Layout
-
-| Path | |
-|---|---|
-| `ppo.py` | PPO: GAE, rollout loop, agent, update, training loop |
-| `sac.py` | SAC: buffer, tanh-Gaussian actor, twin critics, training loop |
-| `td3.py` | TD3: buffer, deterministic actor, twin critics, training loop |
-| `wandb_logger.py` | logging glue, kept out of the algorithm files so they run offline |
-| `scripts/sweep.py` | PPO: 3 seeds × 2 envs, `--tuned` for the SB3 config |
-| `scripts/sweep_sac.py` | SAC: 3 seeds × 2 envs |
-| `scripts/sweep_td3.py` | TD3: 3 seeds × 2 envs, SAC's shared hyperparameters |
-| `scripts/compare_final.py` | final return per seed and median across seeds, from W&B |
-| `scripts/td3_slow_start.py` | TD3's slow Pendulum start: saturation measurements and the causal test |
-| `scripts/make_hero.py` | the figure at the top of this README |
-| `results/` | per-run data behind the TD3 slow-start study |
-| `scripts/import_reference_runs.py` | re-log cached baselines into our project |
-| `scripts/fetch_reference.py` | pull and cache published baselines |
-| `scripts/plot_curves.py` | variance bands and reference overlays |
-| `scripts/make_report.py` | build the W&B report |
-| `fixtures/traj.npz` | fixed trajectory for the GAE test |
-| `fixtures/reference/` | cached baseline curves |
-
-Environment: gymnasium 1.3.0 with `AutoresetMode.SAME_STEP` passed explicitly —
-that is load-bearing for what `dones` means in the GAE recurrence.

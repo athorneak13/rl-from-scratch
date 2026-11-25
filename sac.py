@@ -1,7 +1,7 @@
 """SAC — Haarnoja et al. 2018 (1812.05905): learned temperature, no V network.
 
-Standalone, like ppo.py. The only things imported from ppo.py are the two pieces
-that are genuinely algorithm-agnostic: layer_init and make_envs.
+Standalone, like ppo.py. The only thing imported from ppo.py is make_envs,
+which is genuinely algorithm-agnostic.
 
 Logging follows the same contract as ppo.py — a `logger` callable is injected and
 this module never imports wandb, so it runs and tests offline.
@@ -14,7 +14,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from ppo import layer_init, make_envs
+from ppo import make_envs
 from torch.distributions.normal import Normal
 import torch.nn.functional as F
 from collections import deque
